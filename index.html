@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR PE Game - 1 Min Ball Slap (Google Sheet Log)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- MediaPipe Hands & Camera Utils -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <!-- Canvas Confetti -->
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: #0f172a;
+    }
+    #webcam {
+      transform: scaleX(-1);
+      display: none;
+    }
+    #gameCanvas {
+      transform: scaleX(-1);
+    }
+  </style>
+</head>
+<body class="w-screen h-screen relative select-none font-sans text-white">
+
+  <!-- Canvas เต็มจอ -->
+  <video id="webcam" playsinline></video>
+  <canvas id="gameCanvas" class="absolute inset-0 w-full h-full object-cover z-0"></canvas>
+
+  <!-- HUD Overlay -->
+  <div id="hud" class="absolute top-6 left-6 right-6 flex justify-between items-center pointer-events-none z-10 hidden">
+    <div class="bg-slate-900/80 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-slate-700/80 shadow-2xl">
+      <span class="text-xs text-slate-400 block font-medium">ผู้เล่น</span>
+      <span id="hudPlayerName" class="text-xl font-bold text-amber-400">Player</span>
+    </div>
+    
+    <div class="flex gap-4">
+      <div class="bg-slate-900/80 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-slate-700/80 shadow-2xl text-center">
+        <span class="text-xs text-slate-400 block font-medium">คะแนน</span>
+        <span id="hudScore" class="text-3xl font-black text-cyan-400">0</span>
+      </div>
+      <div class="bg-slate-900/80 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-slate-700/80 shadow-2xl text-center min-w-[90px]">
+        <span class="text-xs text-slate-400 block font-medium">เวลารอบลูกบอล</span>
+        <span id="hudSetTimer" class="text-2xl font-black text-amber-400">2.0s</span>
+      </div>
+      <div class="bg-slate-900/80 backdrop-blur-md px-6 py-2.5 rounded-2xl border border-slate-700/80 shadow-2xl text-center min-w-[110px]">
+        <span class="text-xs text-slate-400 block font-medium">เวลาที่เหลือ</span>
+        <span id="hudTimer" class="text-3xl font-black text-rose-500">60.0s</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าลงชื่อก่อนเล่น -->
+  <div id="startModal" class="absolute inset-0 bg-slate-950/80 backdrop-blur-lg flex flex-col items-center justify-center p-6 z-20 overflow-y-auto">
+    <div class="bg-slate-900/90 border border-slate-700/80 p-8 rounded-3xl max-w-lg w-full shadow-2xl text-center my-auto">
+      <div class="text-6xl mb-3">⏱️💥</div>
+      <h1 class="text-3xl font-black mb-1 text-amber-400">AR Ball Slap (2s Refresh)</h1>
+      <p class="text-slate-300 text-sm mb-6">
+        ลูกบอล 5 ลูกจะอยู่บนหน้าจอแค่ <span class="text-amber-300 font-bold">2.0 วินาทีแล้วเปลี่ยนตำแหน่ง!</span><br>
+        รีบตีเก็บคะแนนให้ได้มากที่สุดภายใน <span class="text-rose-400 font-bold">1 นาที</span>
+      </p>
+      
+      <input type="text" id="playerNameInput" placeholder="กรอกชื่อ-นามสกุล หรือ เลขที่" 
+             class="w-full px-5 py-3.5 bg-slate-950 border border-slate-700 rounded-xl mb-4 text-center text-white text-lg focus:outline-none focus:border-amber-400 shadow-inner">
+      
+      <button id="startBtn" onclick="startGame()" 
+              class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-4 rounded-xl transition duration-200 shadow-lg text-xl mb-6">
+        เริ่มเล่นเกม!
+      </button>
+
+      <!-- Leaderboard / Play Log -->
+      <div class="text-left border-t border-slate-800 pt-4">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="text-base font-bold text-amber-400 flex items-center gap-1.5">
+            📋 ลำดับนักเรียนที่เข้าเล่น (40 รายการล่าสุด)
+          </h3>
+          <div class="flex items-center gap-2">
+            <button onclick="renderLeaderboard()" class="text-xs text-cyan-400 hover:underline">
+              🔄 รีเฟรช
+            </button>
+            <button onclick="clearLeaderboard()" class="text-xs text-rose-400 hover:underline">
+              🔒 ล้างข้อมูล
+            </button>
+          </div>
+        </div>
+        
+        <div class="overflow-x-auto max-h-48 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60">
+          <table class="w-full text-left text-sm text-slate-300">
+            <thead class="bg-slate-800/80 text-slate-400 uppercase text-xs sticky top-0">
+              <tr>
+                <th class="py-2.5 px-3">ลำดับที่เล่น</th>
+                <th class="py-2.5 px-3">ชื่อผู้เล่น</th>
+                <th class="py-2.5 px-3 text-right">คะแนน</th>
+                <th class="py-2.5 px-3 text-right">เวลา</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboardBody" class="divide-y divide-slate-800/60">
+              <tr><td colspan="4" class="py-3 text-center text-slate-500">กำลังโหลดข้อมูล...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าสรุปผลคะแนน -->
+  <div id="gameOverModal" class="absolute inset-0 bg-slate-950/85 backdrop-blur-lg flex flex-col items-center justify-center p-6 z-20 hidden">
+    <div class="bg-slate-900/90 border border-slate-700/80 p-8 rounded-3xl max-w-md w-full shadow-2xl text-center">
+      <div class="text-6xl mb-2">🎉</div>
+      <h2 class="text-3xl font-black mb-1 text-amber-400">หมดเวลา 1 นาที!</h2>
+      <p id="finalPlayerName" class="text-slate-300 font-semibold mb-6 text-lg"></p>
+      
+      <div class="bg-slate-950 p-5 rounded-2xl mb-6 border border-slate-800 shadow-inner">
+        <span class="text-slate-400 text-sm block mb-1">คะแนนรวมสูงสุดที่ทำได้</span>
+        <span id="finalScore" class="text-5xl font-black text-emerald-400">0</span>
+        <span class="text-slate-400 text-sm ml-1">คะแนน</span>
+      </div>
+
+      <p id="saveStatus" class="text-xs text-slate-500 mb-4"></p>
+
+      <button onclick="resetToStart()" 
+              class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black py-4 rounded-xl transition duration-200 shadow-lg text-xl">
+        กลับหน้าหลัก
+      </button>
+    </div>
+  </div>
+
+  <div id="effectContainer" class="absolute inset-0 pointer-events-none overflow-hidden z-10"></div>
+
+  <script>
+    // Config
+    const GAME_DURATION = 60.0; // เวลาเล่นรวม 1 นาที
+    const BALL_SET_TIME = 2.0;  // ลูกบอลแต่ละรอบอยู่นาน 2 วินาทีแล้วเปลี่ยนตำแหน่ง
+    const BALLS_PER_SET = 5;    // จำนวนลูกบอลรอบละ 5 ลูก
+    const ADMIN_PASSWORD = "2511"; // รหัสผ่านสำหรับล้างข้อมูลตารางคะแนน
+
+    // Google Apps Script Web App (เชื่อมกับ Google Sheet id=1SbyWHQ8Ky_KkdiyEXjqitaQCoS4pWwLzFVTvI0l8RPo)
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbySDtIVH7xfzwGBjTOvokwC_mdtogu2YXQg6z-USY_ZKx6swflLUNa4fLjecW8jcKlV6Q/exec";
+
+    let currentPlayerName = "";
+    let score = 0;
+    let gameState = "IDLE"; 
+
+    let balls = []; 
+    let handLandmarks = [];
+    let gameTimerInterval = null;
+    let setTimerInterval = null;
+    
+    let timeRemaining = GAME_DURATION;
+    let setTimeRemaining = BALL_SET_TIME;
+
+    const videoElement = document.getElementById('webcam');
+    const canvasElement = document.getElementById('gameCanvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const hud = document.getElementById('hud');
+    const startModal = document.getElementById('startModal');
+    const gameOverModal = document.getElementById('gameOverModal');
+    const effectContainer = document.getElementById('effectContainer');
+
+    function resizeCanvas() {
+      canvasElement.width = window.innerWidth;
+      canvasElement.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // MediaPipe Hands Setup
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    hands.onResults(onHandResults);
+
+    const camera = new Camera(videoElement, {
+      onFrame: async () => {
+        await hands.send({ image: videoElement });
+      },
+      width: 1280,
+      height: 720
+    });
+    camera.start();
+
+    function onHandResults(results) {
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+      const hRatio = canvasElement.width / results.image.width;
+      const vRatio = canvasElement.height / results.image.height;
+      const ratio  = Math.max(hRatio, vRatio);
+      const centerShift_x = (canvasElement.width - results.image.width * ratio) / 2;
+      const centerShift_y = (canvasElement.height - results.image.height * ratio) / 2;
+
+      canvasCtx.drawImage(
+        results.image, 
+        0, 0, results.image.width, results.image.height,
+        centerShift_x, centerShift_y, results.image.width * ratio, results.image.height * ratio
+      );
+
+      handLandmarks = results.multiHandLandmarks || [];
+      drawHands(canvasCtx, handLandmarks);
+
+      if (gameState === "PLAYING") {
+        updateGameLogic();
+        drawBalls(canvasCtx);
+      }
+
+      canvasCtx.restore();
+    }
+
+    function drawHands(ctx, multiLandmarks) {
+      multiLandmarks.forEach(landmarks => {
+        const connections = [
+          [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+          [5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],
+          [13,17],[17,18],[18,19],[19,20],[0,17]
+        ];
+
+        ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+        ctx.lineWidth = 5;
+
+        connections.forEach(([i, j]) => {
+          const pt1 = landmarks[i];
+          const pt2 = landmarks[j];
+          ctx.beginPath();
+          ctx.moveTo(pt1.x * canvasElement.width, pt1.y * canvasElement.height);
+          ctx.lineTo(pt2.x * canvasElement.width, pt2.y * canvasElement.height);
+          ctx.stroke();
+        });
+
+        landmarks.forEach(pt => {
+          ctx.fillStyle = "#f59e0b";
+          ctx.beginPath();
+          ctx.arc(pt.x * canvasElement.width, pt.y * canvasElement.height, 7, 0, 2 * Math.PI);
+          ctx.fill();
+        });
+      });
+    }
+
+    function startGame() {
+      const nameInput = document.getElementById('playerNameInput').value.trim();
+      if (!nameInput) {
+        alert("กรุณากรอกชื่อผู้เล่นก่อนเริ่มเกมครับ");
+        return;
+      }
+
+      currentPlayerName = nameInput;
+      score = 0;
+      timeRemaining = GAME_DURATION;
+      gameState = "PLAYING";
+
+      document.getElementById('hudPlayerName').innerText = currentPlayerName;
+      document.getElementById('hudScore').innerText = score;
+      document.getElementById('hudTimer').innerText = timeRemaining.toFixed(1) + "s";
+      
+      startModal.classList.add('hidden');
+      gameOverModal.classList.add('hidden');
+      hud.classList.remove('hidden');
+
+      spawnNewBallSet();
+      startMainTimer();
+    }
+
+    // สุ่มตำแหน่งลูกบอลชุดใหม่ 5 ลูก
+    function spawnNewBallSet() {
+      balls = [];
+      const radius = 45;
+      const marginX = 120;
+      const marginY = 140;
+
+      for (let i = 0; i < BALLS_PER_SET; i++) {
+        let x, y, overlap;
+        let attempts = 0;
+        
+        do {
+          overlap = false;
+          x = Math.random() * (canvasElement.width - marginX * 2) + marginX;
+          y = Math.random() * (canvasElement.height - marginY * 2) + marginY;
+
+          for (let b of balls) {
+            const dist = Math.hypot(x - b.x, y - b.y);
+            if (dist < radius * 2.5) {
+              overlap = true;
+              break;
+            }
+          }
+          attempts++;
+        } while (overlap && attempts < 50);
+
+        balls.push({
+          id: i,
+          x: x,
+          y: y,
+          radius: radius,
+          active: true,
+          colorHue: (Math.random() * 360)
+        });
+      }
+
+      // รีเซ็ตตัวนับเวลารอบ 2.0 วินาที
+      clearInterval(setTimerInterval);
+      setTimeRemaining = BALL_SET_TIME;
+      document.getElementById('hudSetTimer').innerText = setTimeRemaining.toFixed(1) + "s";
+
+      setTimerInterval = setInterval(() => {
+        setTimeRemaining -= 0.1;
+        if (setTimeRemaining <= 0) {
+          clearInterval(setTimerInterval);
+          if (gameState === "PLAYING") {
+            spawnNewBallSet();
+          }
+        } else {
+          document.getElementById('hudSetTimer').innerText = setTimeRemaining.toFixed(1) + "s";
+        }
+      }, 100);
+    }
+
+    // ตัวจับเวลารวม 1 นาที
+    function startMainTimer() {
+      clearInterval(gameTimerInterval);
+
+      gameTimerInterval = setInterval(() => {
+        timeRemaining -= 0.1;
+        if (timeRemaining <= 0) {
+          document.getElementById('hudTimer').innerText = "0.0s";
+          clearInterval(gameTimerInterval);
+          clearInterval(setTimerInterval);
+          endGame();
+        } else {
+          document.getElementById('hudTimer').innerText = timeRemaining.toFixed(1) + "s";
+        }
+      }, 100);
+    }
+
+    function drawBalls(ctx) {
+      const now = Date.now();
+      balls.forEach(ball => {
+        if (!ball.active) return;
+
+        const floatY = Math.sin(now / 150 + ball.id) * 6;
+
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = `hsl(${ball.colorHue}, 100%, 50%)`;
+
+        const gradient = ctx.createRadialGradient(
+          ball.x - 10, ball.y + floatY - 10, 5,
+          ball.x, ball.y + floatY, ball.radius
+        );
+        gradient.addColorStop(0, `hsl(${ball.colorHue}, 100%, 85%)`);
+        gradient.addColorStop(0.8, `hsl(${ball.colorHue}, 100%, 50%)`);
+        gradient.addColorStop(1, `hsl(${ball.colorHue}, 100%, 30%)`);
+
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y + floatY, ball.radius, 0, 2 * Math.PI);
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+      });
+    }
+
+    function updateGameLogic() {
+      if (balls.length === 0) return;
+
+      let activeBallsCount = 0;
+
+      balls.forEach(ball => {
+        if (!ball.active) return;
+        activeBallsCount++;
+
+        handLandmarks.forEach(landmarks => {
+          const hitPoints = [0, 4, 8, 12, 16, 20, 9];
+
+          hitPoints.forEach(idx => {
+            const ptX = (1 - landmarks[idx].x) * canvasElement.width;
+            const ptY = landmarks[idx].y * canvasElement.height;
+
+            const dist = Math.hypot(ptX - ball.x, ptY - ball.y);
+            
+            if (dist < ball.radius + 25) {
+              ball.active = false;
+              onBallHit(ball.x, ball.y);
+            }
+          });
+        });
+      });
+
+      if (activeBallsCount === 0 && gameState === "PLAYING") {
+        spawnNewBallSet();
+      }
+    }
+
+    function onBallHit(x, y) {
+      score += 1;
+      document.getElementById('hudScore').innerText = score;
+      triggerHitEffect(x, y);
+    }
+
+    function triggerHitEffect(x, y) {
+      if (typeof confetti === 'function') {
+        confetti({
+          particleCount: 20,
+          spread: 50,
+          origin: { x: (canvasElement.width - x) / canvasElement.width, y: y / canvasElement.height }
+        });
+      }
+
+      const effect = document.createElement('div');
+      effect.className = 'absolute text-4xl font-black text-amber-300 animate-ping pointer-events-none transition-all duration-300';
+      effect.style.left = `${canvasElement.width - x}px`;
+      effect.style.top = `${y}px`;
+      effect.innerText = '💥 +1';
+
+      effectContainer.appendChild(effect);
+
+      setTimeout(() => {
+        effect.remove();
+      }, 500);
+    }
+
+    async function endGame() {
+      gameState = "GAMEOVER";
+      clearInterval(gameTimerInterval);
+      clearInterval(setTimerInterval);
+      hud.classList.add('hidden');
+      gameOverModal.classList.remove('hidden');
+
+      document.getElementById('finalPlayerName').innerText = `ผู้เล่น: ${currentPlayerName}`;
+      document.getElementById('finalScore').innerText = score;
+
+      const statusEl = document.getElementById('saveStatus');
+      statusEl.innerText = "กำลังบันทึกลง Google Sheet...";
+
+      const saved = await saveLeaderboard(currentPlayerName, score);
+      statusEl.innerText = saved ? "✅ บันทึกข้อมูลเรียบร้อยแล้ว" : "⚠️ บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ";
+
+      renderLeaderboard();
+    }
+
+    function resetToStart() {
+      gameOverModal.classList.add('hidden');
+      startModal.classList.remove('hidden');
+    }
+
+    // ---------- Google Sheet (Apps Script) Integration ----------
+    // บันทึกผลการเล่นแต่ละครั้งไปยัง Google Sheet ผ่าน Apps Script Web App
+    // ใช้ Content-Type: text/plain เพื่อหลีกเลี่ยง CORS preflight ของ Apps Script
+    async function saveLeaderboard(name, score) {
+      try {
+        const payload = {
+          action: "save",
+          name: name,
+          score: score,
+          timestamp: new Date().toISOString()
+        };
+
+        await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          mode: "no-cors", // Apps Script ไม่ส่ง CORS header กลับมา จึงอ่าน response ตรงไม่ได้ แต่คำขอจะถูกประมวลผลฝั่งเซิร์ฟเวอร์
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+
+        return true;
+      } catch (err) {
+        console.error("บันทึกข้อมูลไปยัง Google Sheet ไม่สำเร็จ:", err);
+        return false;
+      }
+    }
+
+    // ดึงข้อมูลลำดับการเล่นทั้งหมดจาก Google Sheet มาแสดง (เรียงตามลำดับที่เข้าเล่นจริง)
+    async function renderLeaderboard() {
+      const tbody = document.getElementById('leaderboardBody');
+
+      try {
+        const res = await fetch(`${APPS_SCRIPT_URL}?action=list`, { method: "GET" });
+        const json = await res.json();
+
+        if (!json || !json.success || !Array.isArray(json.data)) {
+          throw new Error("รูปแบบข้อมูลไม่ถูกต้อง");
+        }
+
+        // json.data ควรเรียงตามลำดับแถวที่บันทึกใน Sheet อยู่แล้ว (ลำดับการเข้าเล่นจริง)
+        const entries = json.data;
+        const last40 = entries.slice(-40); // แสดง 40 รายการล่าสุด เรียงตามลำดับที่เล่น
+
+        tbody.innerHTML = '';
+
+        if (last40.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="4" class="py-3 text-center text-slate-500">ยังไม่มีข้อมูลการเล่น</td></tr>`;
+          return;
+        }
+
+        // เลขลำดับอ้างอิงจากตำแหน่งจริงในข้อมูลทั้งหมด (ไม่ใช่แค่ใน 40 แถวที่แสดง)
+        const startOrder = entries.length - last40.length + 1;
+
+        last40.forEach((item, index) => {
+          const orderNo = startOrder + index;
+          const row = document.createElement('tr');
+          row.className = index % 2 === 0 ? 'bg-slate-900/40' : 'bg-slate-900/80';
+
+          let timeLabel = '';
+          if (item.timestamp) {
+            const d = new Date(item.timestamp);
+            timeLabel = isNaN(d) ? String(item.timestamp) : d.toLocaleString('th-TH', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+          }
+
+          row.innerHTML = `
+            <td class="py-2 px-3 font-bold text-amber-400">${orderNo}</td>
+            <td class="py-2 px-3 font-medium text-white">${escapeHtml(String(item.name ?? ''))}</td>
+            <td class="py-2 px-3 text-right font-black text-emerald-400">${item.score ?? 0}</td>
+            <td class="py-2 px-3 text-right text-slate-400 text-xs">${timeLabel}</td>
+          `;
+          tbody.appendChild(row);
+        });
+      } catch (err) {
+        console.error("โหลดข้อมูลจาก Google Sheet ไม่สำเร็จ:", err);
+        tbody.innerHTML = `<tr><td colspan="4" class="py-3 text-center text-rose-400">โหลดข้อมูลไม่สำเร็จ ตรวจสอบการเชื่อมต่อ Apps Script</td></tr>`;
+      }
+    }
+
+    // ระบบล้างข้อมูลพร้อมการป้องกันด้วยรหัสผ่าน (ล้างข้อมูลบน Google Sheet ผ่าน Apps Script)
+    async function clearLeaderboard() {
+      const pwd = prompt("กรุณากรอกรหัสผ่านเพื่อล้างข้อมูลตารางคะแนน:");
+      if (pwd === null) return; // กดยกเลิก
+
+      if (pwd !== ADMIN_PASSWORD) {
+        alert("❌ รหัสผ่านไม่ถูกต้อง! ไม่สามารถล้างข้อมูลได้");
+        return;
+      }
+
+      if (!confirm('รหัสผ่านถูกต้อง! คุณต้องการล้างข้อมูลตารางคะแนนทั้งหมดบน Google Sheet ใช่หรือไม่?')) {
+        return;
+      }
+
+      try {
+        await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "clear", password: pwd })
+        });
+        alert("ส่งคำสั่งล้างข้อมูลแล้ว กำลังโหลดข้อมูลใหม่...");
+        renderLeaderboard();
+      } catch (err) {
+        console.error(err);
+        alert("⚠️ ล้างข้อมูลไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อ");
+      }
+    }
+
+    function escapeHtml(text) {
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    renderLeaderboard();
+  </script>
+</body>
+</html>
